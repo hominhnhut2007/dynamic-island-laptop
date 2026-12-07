@@ -73,18 +73,6 @@ Với theme **Ảnh của bạn**: chọn ảnh, rồi bấm vào giữa hai m�
 
 Tìm **Gỡ Dynamic Island** trong Start và chọn **Yes**. App, shortcut và cài đặt sẽ được xóa.
 
-## Font và ảnh không kèm theo repo
-
-Để tôn trọng bản quyền, repo **không** kèm:
-
-- **Font NANG Intro** (font thương mại của NANGLY). Không có font này app dùng **Segoe UI**.
-  Nếu bạn có bản quyền font, chép `NANGIntro-Book.ttf` và `NANGIntro-Bold.ttf` vào thư mục [`fonts/`](fonts/)
-  (hoặc cài font vào Windows) – app tự dùng.
-- **Ảnh nhân vật anime** của 2 theme "Mưa & hoa cúc" và "Quán cà phê". Hai theme này tự ẩn khi thiếu ảnh.
-  Muốn dùng ảnh riêng, hãy chọn theme **Ảnh của bạn** trong Tùy chỉnh.
-
-Khi bạn tự tạo file cài đặt bằng `TaoBoCaiDat.ps1`, những gì có trong `fonts/` và `themes/` sẽ được đóng gói kèm
-(chỉ dùng cho máy của bạn). Thêm `-CongKhai` để bỏ chúng khi muốn chia sẻ.
 
 ## Vì sao app chạy bằng PowerShell?
 
