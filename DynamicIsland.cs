@@ -479,6 +479,7 @@ namespace DynamicIsland
         public bool ShowPercent = true, Clock12h = false, ShowSeconds = false, ShowMedia = true, NotifyTrack = true;
         public bool HoverExpand = true, HideFullscreen = true, NotifyPower = true, NotifyCaps = true;
         public bool ShowLyrics = true;
+        public int LyricStyle = 0; // 0: chữ nghiêng, 1: kiểu story Instagram
 
         public static readonly string[] BgNames = { "Đen", "Than chì", "Xanh đêm", "Tím than", "Rêu" };
         public static readonly string[] BgColors = { "#000000", "#1C1C1E", "#0B1A33", "#1E1030", "#0F2018" };
@@ -500,7 +501,7 @@ namespace DynamicIsland
             Size = d.Size; ThemeId = d.ThemeId; BgColor = d.BgColor; Accent = d.Accent; Opacity = d.Opacity; Dim = d.Dim;
             ShowPercent = d.ShowPercent; Clock12h = d.Clock12h; ShowSeconds = d.ShowSeconds; ShowMedia = d.ShowMedia; NotifyTrack = d.NotifyTrack;
             HoverExpand = d.HoverExpand; HideFullscreen = d.HideFullscreen; NotifyPower = d.NotifyPower; NotifyCaps = d.NotifyCaps;
-            ShowLyrics = d.ShowLyrics;
+            ShowLyrics = d.ShowLyrics; LyricStyle = d.LyricStyle;
         }
 
         static int GetInt(RegistryKey k, string n, int def) { object v = k.GetValue(n); return v is int ? (int)v : def; }
@@ -534,6 +535,7 @@ namespace DynamicIsland
                 s.NotifyTrack = GetBool(k, "NotifyTrack", true); s.HoverExpand = GetBool(k, "HoverExpand", true);
                 s.HideFullscreen = GetBool(k, "HideFullscreen", true); s.NotifyPower = GetBool(k, "NotifyPower", true);
                 s.NotifyCaps = GetBool(k, "NotifyCaps", true); s.ShowLyrics = GetBool(k, "ShowLyrics", true);
+                s.LyricStyle = Clamp(GetInt(k, "LyricStyle", s.LyricStyle), 0, 1);
             }
             if (s.ThemeId == 6 && UiKit.LoadImage(s.ImagePath, 64) == null) s.ThemeId = 0;
             if (!ThemeLayer.Available(s.ThemeId)) s.ThemeId = 0;
@@ -555,6 +557,7 @@ namespace DynamicIsland
                 k.SetValue("NotifyTrack", NotifyTrack ? 1 : 0); k.SetValue("HoverExpand", HoverExpand ? 1 : 0);
                 k.SetValue("HideFullscreen", HideFullscreen ? 1 : 0); k.SetValue("NotifyPower", NotifyPower ? 1 : 0);
                 k.SetValue("NotifyCaps", NotifyCaps ? 1 : 0); k.SetValue("ShowLyrics", ShowLyrics ? 1 : 0);
+                k.SetValue("LyricStyle", LyricStyle);
             }
         }
     }
@@ -1941,7 +1944,7 @@ namespace DynamicIsland
     // ================== Đảo ==================
     class IslandWindow : Window
     {
-        const double CompactW = 200, CompactMediaW = 270, CompactLyricsW = 380, CompactH = 34;
+        const double CompactW = 200, CompactMediaW = 270, CompactH = 34;
         const double ActivityW = 350, ActivityH = 50;
         const double ExpandedW = 460, ExpandedH = 214;
         const double Pad = 16; // chỗ cho bóng đổ quanh đảo
@@ -1972,6 +1975,7 @@ namespace DynamicIsland
         FrameworkElement eTxtRow, eCtl; bool? eHasMedia; bool debugMedia;
         // lời bài hát
         TextBlock eLyric; LyricsService lyrics; bool lyricsOn; string lyricText;
+        const double LyricW = 136, LyricMaxH = 70;
         Border ePower; TextBlock ePowerGlyph, ePowerText; bool powerArmed;
 
         readonly DispatcherTimer slowTick, fastTick, activityTimer, hoverTimer, leaveTimer, powerTimer, dragTimer, moveTimer;
@@ -2176,10 +2180,10 @@ namespace DynamicIsland
         {
             // Giữa đảo để trống cho mặt nhân vật trong theme.
             // Có nhạc:
-            //   [ẢNH BÌA] đồng hồ
-            //   tên bài + nghệ sĩ (căn trái)
+            //   [ẢNH BÌA] đồng hồ              lời bài hát
+            //   tên bài + nghệ sĩ (căn trái)   (nghiêng, phải)
             //   0:00 ━━━━━━━━━━━━━━━━━━━━━━━━━━ 3:45
-            //   [⚙]         [⏮] [▶] [⏭]          [⏻]
+            //   [⏻]         [⏮] [▶] [⏭]          [⚙]
             // Không có nhạc: chỉ đồng hồ (trái) cùng 2 nút góc dưới.
             var outer = new Grid { Width = ExpandedW, Height = ExpandedH };
             var g = new Grid { Margin = new Thickness(20, 19, 20, 11) };
@@ -2209,12 +2213,18 @@ namespace DynamicIsland
             var txt = new StackPanel { Margin = new Thickness(2, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, MaxWidth = 190 };
             eMTitle = Trim(UiKit.Text("", 14, Brushes.White, FontWeights.SemiBold));
             eMSub = Trim(UiKit.Text("", 12, Theme.Gray, FontWeights.Normal));
-            // Lời bài hát (Spotify): thay chỗ dòng nghệ sĩ, tối đa 2 dòng
-            eLyric = UiKit.Text("", 12.5, accent, FontWeights.SemiBold);
-            eLyric.TextWrapping = TextWrapping.Wrap; eLyric.TextTrimming = TextTrimming.CharacterEllipsis;
-            eLyric.MaxHeight = 34; eLyric.Margin = new Thickness(0, 1, 0, 0); eLyric.Visibility = Visibility.Collapsed;
-            txt.Children.Add(eMTitle); txt.Children.Add(eMSub); txt.Children.Add(eLyric);
+            txt.Children.Add(eMTitle); txt.Children.Add(eMSub);
             eTxtRow = txt;
+
+            // Lời bài hát (Spotify): khoảng trống góc trên phải. Kiểu chữ đặt trong ApplyLyricStyle.
+            eLyric = new TextBlock
+            {
+                TextWrapping = TextWrapping.Wrap, LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+                Width = LyricW, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
+                RenderTransformOrigin = new Point(0, 0.5), RenderTransform = new ScaleTransform(1, 1),
+                Visibility = Visibility.Collapsed
+            };
+            Grid.SetRowSpan(eLyric, 2);
 
             // Hàng 3: thanh tiến trình rộng hết đảo (ẩn nhưng vẫn giữ chỗ khi không có nhạc để bố cục không nhảy)
             eMProgress = new Grid { Margin = new Thickness(2, 9, 2, 0), Visibility = Visibility.Hidden };
@@ -2230,10 +2240,10 @@ namespace DynamicIsland
             Grid.SetColumn(eMTrack, 1); Grid.SetColumn(eMDur, 2);
             eMProgress.Children.Add(eMPos); eMProgress.Children.Add(eMTrack); eMProgress.Children.Add(eMDur);
 
-            // Hàng 4: cài đặt (trái) – lùi / phát / tới (giữa) – tắt (phải)
+            // Hàng 4: tắt (trái) – lùi / phát / tới (giữa) – cài đặt (phải)
             var r3 = new Grid { VerticalAlignment = VerticalAlignment.Bottom };
             var gear = Button(UiKit.Glyph("", 13, Brushes.White), 32, 30, delegate { OpenSettings(); });
-            gear.HorizontalAlignment = HorizontalAlignment.Left; gear.VerticalAlignment = VerticalAlignment.Center; gear.Margin = new Thickness(0);
+            gear.HorizontalAlignment = HorizontalAlignment.Right; gear.VerticalAlignment = VerticalAlignment.Center; gear.Margin = new Thickness(0);
 
             var ctl = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             ePlayGlyph = UiKit.Glyph("", 16, Brushes.White);
@@ -2256,7 +2266,7 @@ namespace DynamicIsland
             ePower = new Border
             {
                 Width = 32, Height = 30, CornerRadius = new CornerRadius(15), Background = Theme.Btn,
-                Child = pwInner, Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right
+                Child = pwInner, Cursor = Cursors.Hand, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left
             };
             ePower.MouseEnter += delegate { if (!powerArmed) ePower.Background = Theme.BtnHover; };
             ePower.MouseLeave += delegate { if (!powerArmed) ePower.Background = Theme.Btn; };
@@ -2273,7 +2283,7 @@ namespace DynamicIsland
             r3.Children.Add(gear); r3.Children.Add(ctl); r3.Children.Add(ePower);
 
             Grid.SetRow(txt, 1); Grid.SetRow(eMProgress, 2); Grid.SetRow(r3, 3);
-            g.Children.Add(r0); g.Children.Add(txt); g.Children.Add(eMProgress); g.Children.Add(r3);
+            g.Children.Add(r0); g.Children.Add(txt); g.Children.Add(eLyric); g.Children.Add(eMProgress); g.Children.Add(r3);
 
             ePin = UiKit.Glyph("", 9, Theme.Gray);
             ePin.HorizontalAlignment = HorizontalAlignment.Center; ePin.VerticalAlignment = VerticalAlignment.Top;
@@ -2307,7 +2317,8 @@ namespace DynamicIsland
             neonBorder = nb;
             if (neonBorder != null) neonBorder.CornerRadius = new CornerRadius(Math.Min(island.ActualHeight / 2, 34));
 
-            eMFill.Background = accent; eLyric.Foreground = accent;
+            eMFill.Background = accent;
+            ApplyLyricStyle();
             hAlign = -1; // bắt buộc tính lại căn lề
             ApplyPosition();
             if (!cfg.HideFullscreen && hiddenByFullscreen) { hiddenByFullscreen = false; UpdateVisibility(); }
@@ -2423,8 +2434,7 @@ namespace DynamicIsland
         // ---------- chuyển trạng thái + hiệu ứng ----------
         double CompactWidthNow()
         {
-            if (cMedia.Visibility != Visibility.Visible) return CompactW;
-            return lyricsOn ? CompactLyricsW : CompactMediaW;
+            return cMedia.Visibility == Visibility.Visible ? CompactMediaW : CompactW;
         }
 
         void SetState(IslandState s)
@@ -2565,7 +2575,7 @@ namespace DynamicIsland
             {
                 if (!ReferenceEquals(m.Thumb, artBytes)) SetArt(m.Thumb);
                 eMTitle.Text = m.Title; eMSub.Text = SubText(m);
-                if (!lyricsOn) cMTitle.Text = m.Title;
+                cMTitle.Text = m.Title;
                 ePlayGlyph.Text = m.Playing ? "" : "";
                 cEq.Set(m.Playing, accent);
                 bool changed = oldKey != null && m.Key != oldKey || oldKey == null && mediaSeen;
@@ -2590,7 +2600,7 @@ namespace DynamicIsland
             return pos;
         }
 
-        // Spotify + có lời đồng bộ: viên thuốc thu gọn (rộng hơn) và dòng dưới tên bài khi mở rộng chạy theo lời
+        // Spotify + có lời đồng bộ: khi mở rộng, khoảng trống bên phải chạy theo lời (thu gọn vẫn chỉ hiện tên bài)
         void UpdateLyrics()
         {
             var m = curMedia;
@@ -2601,23 +2611,65 @@ namespace DynamicIsland
             if (on != lyricsOn)
             {
                 lyricsOn = on; lyricText = null;
-                eMSub.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
                 eLyric.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
-                if (!on) cMTitle.Text = m == null ? "" : m.Title;
-                RefreshCompactMode();
             }
             if (!on) return;
             int i = LyricsService.IndexAt(l, CurrentPos(m).TotalSeconds + 0.2);
             string text = i < 0 || l[i].Text.Length == 0 ? "♪" : l[i].Text;
             if (text == lyricText) return;
             lyricText = text;
-            ShowLyricLine(cMTitle, text); ShowLyricLine(eLyric, text);
+            ShowLyricLine(text);
         }
 
-        static void ShowLyricLine(TextBlock t, string s)
+        bool StoryLyrics { get { return cfg.LyricStyle == 1; } }
+
+        // 0: chữ nghiêng mảnh, màu nhấn, căn phải. 1: kiểu story Instagram: in hoa rất đậm, trắng, dòng sát nhau, căn trái
+        void ApplyLyricStyle()
         {
-            t.Text = s;
-            t.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.2, 1, TimeSpan.FromMilliseconds(240)));
+            if (StoryLyrics)
+            {
+                eLyric.FontFamily = new FontFamily("Segoe UI Black, Arial Black, Segoe UI");
+                eLyric.FontWeight = FontWeights.Black; eLyric.FontStyle = FontStyles.Normal;
+                eLyric.Foreground = Brushes.White; eLyric.TextAlignment = TextAlignment.Left;
+                eLyric.TextTrimming = TextTrimming.None;
+                eLyric.Effect = new DropShadowEffect { BlurRadius = 8, ShadowDepth = 1, Direction = 270, Opacity = 0.6 };
+            }
+            else
+            {
+                var proto = UiKit.Text("", 13, accent, FontWeights.Normal);
+                eLyric.FontFamily = proto.FontFamily; eLyric.FontWeight = proto.FontWeight; eLyric.FontStyle = FontStyles.Italic;
+                eLyric.Foreground = accent; eLyric.TextAlignment = TextAlignment.Right;
+                eLyric.TextTrimming = TextTrimming.CharacterEllipsis;
+                eLyric.FontSize = 13; eLyric.LineHeight = 17; eLyric.MaxHeight = 4 * 17;
+                eLyric.Effect = null;
+            }
+            if (lyricText != null) { string t = lyricText; lyricText = null; ShowLyricLine(t); lyricText = t; }
+        }
+
+        void ShowLyricLine(string s)
+        {
+            var st = (ScaleTransform)eLyric.RenderTransform;
+            if (!StoryLyrics)
+            {
+                eLyric.Text = s;
+                st.BeginAnimation(ScaleTransform.ScaleXProperty, null); st.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+                eLyric.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.2, 1, TimeSpan.FromMilliseconds(240)));
+                return;
+            }
+            eLyric.Text = s.ToUpper(Vi);
+            // Chọn cỡ chữ lớn nhất mà cả dòng lời vẫn nằm gọn trong khung
+            eLyric.MaxHeight = double.PositiveInfinity;
+            for (double size = 22; size >= 11; size -= 1)
+            {
+                eLyric.FontSize = size; eLyric.LineHeight = Math.Round(size * 1.05);
+                eLyric.Measure(new Size(LyricW, double.PositiveInfinity));
+                if (eLyric.DesiredSize.Height <= LyricMaxH) break;
+            }
+            eLyric.MaxHeight = LyricMaxH;
+            // Hiện ra kiểu "bật" như sticker story
+            var pop = new DoubleAnimation(0.82, 1, TimeSpan.FromMilliseconds(320)) { EasingFunction = new BackEase { Amplitude = 0.45, EasingMode = EasingMode.EaseOut } };
+            st.BeginAnimation(ScaleTransform.ScaleXProperty, pop); st.BeginAnimation(ScaleTransform.ScaleYProperty, pop);
+            eLyric.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180)));
         }
 
         void SetArt(byte[] data)
@@ -2844,6 +2896,8 @@ namespace DynamicIsland
         {
             for (int i = 0; i + 1 < args.Length; i++)
             {
+                // --lyric-style italic|story: thử kiểu lời mà không lưu vào cài đặt
+                if (args[i] == "--lyric-style") { cfg.LyricStyle = args[i + 1] == "story" ? 1 : 0; ApplyLyricStyle(); continue; }
                 if (args[i] != "--state") continue;
                 string v = args[i + 1];
                 if (v == "expanded") { pinned = true; SetState(IslandState.Expanded); }
@@ -3131,14 +3185,18 @@ namespace DynamicIsland
 
             // --- Hiển thị + hành vi ---
             right.Children.Add(Section("HIỂN THỊ"));
-            right.Children.Add(Card(
+            var showRows = new List<FrameworkElement>
+            {
                 Row("Hiện bài đang phát", "Nhạc, YouTube, Spotify…", Toggle(cfg.ShowMedia, delegate(bool v) { cfg.ShowMedia = v; })),
                 Row("Báo khi đổi bài", null, Toggle(cfg.NotifyTrack, delegate(bool v) { cfg.NotifyTrack = v; })),
-                Row("Hiện lời bài hát", "Spotify · lời lấy từ lrclib.net", Toggle(cfg.ShowLyrics, delegate(bool v) { cfg.ShowLyrics = v; })),
-                Row("Hiện % pin", null, Toggle(cfg.ShowPercent, delegate(bool v) { cfg.ShowPercent = v; })),
-                Row("Đồng hồ 12 giờ", "Ví dụ 7:30 CH", Toggle(cfg.Clock12h, delegate(bool v) { cfg.Clock12h = v; })),
-                Row("Hiện giây", "Trên viên thuốc thu gọn", Toggle(cfg.ShowSeconds, delegate(bool v) { cfg.ShowSeconds = v; }))
-            ));
+                Row("Hiện lời bài hát", "Spotify · lời lấy từ lrclib.net", Toggle(cfg.ShowLyrics, delegate(bool v) { cfg.ShowLyrics = v; }))
+            };
+            if (cfg.ShowLyrics)
+                showRows.Add(Row("Kiểu lời", "Khi đảo mở rộng", Segmented(new[] { "Nghiêng", "Story" }, cfg.LyricStyle, delegate(int i) { cfg.LyricStyle = i; })));
+            showRows.Add(Row("Hiện % pin", null, Toggle(cfg.ShowPercent, delegate(bool v) { cfg.ShowPercent = v; })));
+            showRows.Add(Row("Đồng hồ 12 giờ", "Ví dụ 7:30 CH", Toggle(cfg.Clock12h, delegate(bool v) { cfg.Clock12h = v; })));
+            showRows.Add(Row("Hiện giây", "Trên viên thuốc thu gọn", Toggle(cfg.ShowSeconds, delegate(bool v) { cfg.ShowSeconds = v; })));
+            right.Children.Add(Card(showRows.ToArray()));
             right.Children.Add(Section("HÀNH VI"));
             right.Children.Add(Card(
                 Row("Rê chuột để mở rộng", "Tắt: chỉ mở khi bấm vào đảo", Toggle(cfg.HoverExpand, delegate(bool v) { cfg.HoverExpand = v; })),
