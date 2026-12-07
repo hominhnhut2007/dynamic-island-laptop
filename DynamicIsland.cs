@@ -33,18 +33,9 @@ namespace DynamicIsland
         [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
         [DllImport("user32.dll")] public static extern short GetKeyState(int vk);
         [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vk);
-        [DllImport("kernel32.dll")] public static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
-        [DllImport("kernel32.dll")] public static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX m);
         [DllImport("shell32.dll")] public static extern int SHQueryUserNotificationState(out int state);
         [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr h);
         [DllImport("user32.dll", SetLastError = true)] public static extern bool RegisterHotKey(IntPtr h, int id, uint mods, uint vk);
-
-        [StructLayout(LayoutKind.Sequential)]
-        public struct MEMORYSTATUSEX
-        {
-            public uint dwLength, dwMemoryLoad;
-            public ulong ullTotalPhys, ullAvailPhys, ullTotalPageFile, ullAvailPageFile, ullTotalVirtual, ullAvailVirtual, ullAvailExtendedVirtual;
-        }
 
         public const int GWL_EXSTYLE = -20;
         public const int WS_EX_TOOLWINDOW = 0x80, WS_EX_NOACTIVATE = 0x08000000;
@@ -1834,9 +1825,9 @@ namespace DynamicIsland
         // thông báo
         Border aIconBg; TextBlock aIcon, aTitle, aSub, aValue; Equalizer aEq;
         // mở rộng
-        TextBlock eTime, eDate, ePct, eBattStatus, eSys, ePlayGlyph, ePin;
-        BatteryIcon eBatt;
+        TextBlock eTime, eDate, ePlayGlyph, ePin;
         Border eArt; TextBlock eArtGlyph, eMTitle, eMSub, eMPos, eMDur; Grid eMProgress, eMTrack; Border eMFill;
+        FrameworkElement eTxtRow, eCtl; bool? eHasMedia; bool debugMedia;
         Border ePower; TextBlock ePowerGlyph, ePowerText; bool powerArmed;
 
         readonly DispatcherTimer slowTick, fastTick, activityTimer, hoverTimer, leaveTimer, powerTimer, dragTimer, moveTimer;
@@ -1848,7 +1839,6 @@ namespace DynamicIsland
         double moveFromX, moveFromY, moveToX, moveToY; DateTime moveStart; bool moving;
 
         // trạng thái hệ thống
-        long prevIdle, prevTotal;
         WF.PowerLineStatus lastLine = WF.PowerLineStatus.Unknown;
         int lastPct = -1;
         bool lastCaps;
@@ -1942,11 +1932,10 @@ namespace DynamicIsland
                 var ps = WF.SystemInformation.PowerStatus;
                 lastLine = ps.PowerLineStatus;
                 lastPct = (int)Math.Round(ps.BatteryLifePercent * 100);
-                SampleCpu();
                 ApplyPosition();
                 SlowUpdate();
                 slowTick.Start(); fastTick.Start();
-                try { media = new MediaWatcher(Dispatcher, OnMedia); }
+                try { media = new MediaWatcher(Dispatcher, delegate(MediaInfo mi) { if (!debugMedia) OnMedia(mi); }); }
                 catch (Exception ex) { Log("media init: " + ex.Message); }
                 ApplyDebugArgs(args);
             };
@@ -2040,11 +2029,13 @@ namespace DynamicIsland
 
         Grid BuildExpanded()
         {
-            // Bố cục đối xứng quanh ảnh bìa ở giữa:
-            //   [đồng hồ]      [ẢNH BÌA]      [pin]
-            //            tên bài + nghệ sĩ (căn giữa)
+            // Giữa đảo để trống cho mặt nhân vật trong theme.
+            // Có nhạc:
+            //   [ẢNH BÌA] đồng hồ
+            //   tên bài + nghệ sĩ (căn trái)
             //   0:00 ━━━━━━━━━━━━━━━━━━━━━━━━━━ 3:45
             //   [⚙]         [⏮] [▶] [⏭]          [⏻]
+            // Không có nhạc: chỉ đồng hồ (trái) cùng 2 nút góc dưới.
             var outer = new Grid { Width = ExpandedW, Height = ExpandedH };
             var g = new Grid { Margin = new Thickness(20, 19, 20, 11) };
             g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -2052,36 +2043,29 @@ namespace DynamicIsland
             g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-            // Hàng 1: đồng hồ (trái) + ảnh bìa (giữa) + pin, CPU/RAM (phải)
+            // Hàng 1: ảnh bìa + đồng hồ (trái)
             var r0 = new Grid();
-            var clock = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
+            var clock = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             eTime = UiKit.Text("00:00", 34, Brushes.White, FontWeights.Light);
             eDate = UiKit.Text("", 12.5, Theme.Gray, FontWeights.Normal); eDate.Margin = new Thickness(1, -4, 0, 0);
             clock.Children.Add(eTime); clock.Children.Add(eDate);
-            var batt = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
-            var battRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-            ePct = UiKit.Text("", 17, Brushes.White, FontWeights.SemiBold); ePct.Margin = new Thickness(0, 0, 8, 0);
-            eBatt = new BatteryIcon { LayoutTransform = new ScaleTransform(1.4, 1.4), VerticalAlignment = VerticalAlignment.Center };
-            battRow.Children.Add(ePct); battRow.Children.Add(eBatt);
-            eBattStatus = UiKit.Text("", 12, Theme.Gray, FontWeights.Normal); eBattStatus.HorizontalAlignment = HorizontalAlignment.Right;
-            eSys = UiKit.Text("", 11.5, Theme.Gray, FontWeights.Normal); eSys.HorizontalAlignment = HorizontalAlignment.Right;
-            batt.Children.Add(battRow); batt.Children.Add(eBattStatus); batt.Children.Add(eSys);
             eArtGlyph = UiKit.Glyph("", 24, Brushes.White);
             eArt = new Border
             {
-                Width = 66, Height = 66, CornerRadius = new CornerRadius(16), Background = Theme.ArtBg, Child = eArtGlyph,
-                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-                Effect = new DropShadowEffect { BlurRadius = 20, ShadowDepth = 4, Direction = 270, Opacity = 0.5 }
+                Width = 56, Height = 56, CornerRadius = new CornerRadius(14), Background = Theme.ArtBg, Child = eArtGlyph,
+                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0),
+                Effect = new DropShadowEffect { BlurRadius = 16, ShadowDepth = 3, Direction = 270, Opacity = 0.5 }
             };
-            r0.Children.Add(clock); r0.Children.Add(batt); r0.Children.Add(eArt);
+            var left = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
+            left.Children.Add(eArt); left.Children.Add(clock);
+            r0.Children.Add(left);
 
-            // Hàng 2: tên bài + nghệ sĩ, căn giữa dưới ảnh bìa
-            var txt = new StackPanel { Margin = new Thickness(24, 9, 24, 0), HorizontalAlignment = HorizontalAlignment.Stretch };
-            eMTitle = Trim(UiKit.Text("Không có gì đang phát", 14, Brushes.White, FontWeights.SemiBold));
-            eMSub = Trim(UiKit.Text("Mở nhạc hoặc video để điều khiển ở đây", 12, Theme.Gray, FontWeights.Normal));
-            eMTitle.TextAlignment = TextAlignment.Center; eMSub.TextAlignment = TextAlignment.Center;
-            eMTitle.HorizontalAlignment = HorizontalAlignment.Stretch; eMSub.HorizontalAlignment = HorizontalAlignment.Stretch;
+            // Hàng 2: tên bài + nghệ sĩ, căn trái, giới hạn bề rộng để không che giữa đảo
+            var txt = new StackPanel { Margin = new Thickness(2, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, MaxWidth = 190 };
+            eMTitle = Trim(UiKit.Text("", 14, Brushes.White, FontWeights.SemiBold));
+            eMSub = Trim(UiKit.Text("", 12, Theme.Gray, FontWeights.Normal));
             txt.Children.Add(eMTitle); txt.Children.Add(eMSub);
+            eTxtRow = txt;
 
             // Hàng 3: thanh tiến trình rộng hết đảo (ẩn nhưng vẫn giữ chỗ khi không có nhạc để bố cục không nhảy)
             eMProgress = new Grid { Margin = new Thickness(2, 9, 2, 0), Visibility = Visibility.Hidden };
@@ -2113,6 +2097,7 @@ namespace DynamicIsland
             var next = Button(UiKit.Glyph("", 13, Brushes.White), 36, 36, delegate { MediaCmd("TrySkipNextAsync", 0xB0); });
             prev.Margin = new Thickness(0, 0, 12, 0); play.Margin = new Thickness(0, 0, 12, 0); next.Margin = new Thickness(0);
             ctl.Children.Add(prev); ctl.Children.Add(play); ctl.Children.Add(next);
+            eCtl = ctl;
 
             // Nút tắt: bấm 1 lần -> đỏ "Tắt?", bấm lần nữa trong 3 giây -> thoát app
             ePowerGlyph = UiKit.Glyph("", 13, Brushes.White);
@@ -2145,7 +2130,19 @@ namespace DynamicIsland
             ePin.HorizontalAlignment = HorizontalAlignment.Center; ePin.VerticalAlignment = VerticalAlignment.Top;
             ePin.Margin = new Thickness(0, 4, 0, 0); ePin.Visibility = Visibility.Hidden;
             outer.Children.Add(g); outer.Children.Add(ePin);
+            ApplyExpandedLayout();
             return outer;
+        }
+
+        // Không có nhạc: chỉ giữ đồng hồ để thấy rõ theme. Có nhạc (kể cả đang tạm dừng): hiện đủ.
+        void ApplyExpandedLayout()
+        {
+            bool has = curMedia != null;
+            if (eHasMedia.HasValue && eHasMedia.Value == has) return;
+            eHasMedia = has;
+            var v = has ? Visibility.Visible : Visibility.Collapsed;
+            eArt.Visibility = v; eTxtRow.Visibility = v; eCtl.Visibility = v;
+            if (!has) eMProgress.Visibility = Visibility.Collapsed;
         }
 
         // ---------- áp dụng cài đặt ----------
@@ -2427,6 +2424,7 @@ namespace DynamicIsland
             }
             mediaSeen = true;
             RefreshCompactMode();
+            ApplyExpandedLayout();
             UpdateProgress();
         }
 
@@ -2453,7 +2451,8 @@ namespace DynamicIsland
         void UpdateProgress()
         {
             var m = curMedia;
-            if (m == null || m.Duration.TotalSeconds < 1) { eMProgress.Visibility = Visibility.Hidden; return; }
+            if (m == null) { eMProgress.Visibility = Visibility.Collapsed; return; }
+            if (m.Duration.TotalSeconds < 1) { eMProgress.Visibility = Visibility.Hidden; return; }
             eMProgress.Visibility = Visibility.Visible;
             var pos = m.Position;
             var since = DateTime.UtcNow - m.PositionAt;
@@ -2492,20 +2491,10 @@ namespace DynamicIsland
             if (noBattery)
             {
                 cPct.Visibility = Visibility.Collapsed; cBatt.Visibility = Visibility.Collapsed;
-                ePct.Text = ""; eBatt.Visibility = Visibility.Collapsed; eBattStatus.Text = "Nguồn điện";
                 return;
             }
             cPct.Visibility = cfg.ShowPercent ? Visibility.Visible : Visibility.Collapsed;
             cPct.Text = pct + "%"; cBatt.Update(pct / 100.0, plugged);
-            ePct.Text = pct + "%"; eBatt.Update(pct / 100.0, plugged);
-            if (plugged) eBattStatus.Text = pct >= 100 ? "Đã sạc đầy" : "Đang sạc";
-            else
-            {
-                int secs = ps.BatteryLifeRemaining;
-                if (secs <= 0) eBattStatus.Text = "Đang dùng pin";
-                else if (secs < 3600) eBattStatus.Text = string.Format("Còn khoảng {0} phút", secs / 60);
-                else eBattStatus.Text = string.Format("Còn khoảng {0}g {1:00}p", secs / 3600, (secs % 3600) / 60);
-            }
 
             if (notify && cfg.NotifyPower)
             {
@@ -2527,11 +2516,6 @@ namespace DynamicIsland
             UpdateClock();
             UpdateBattery(true);
 
-            double cpu = SampleCpu();
-            var mem = new Native.MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf(typeof(Native.MEMORYSTATUSEX)) };
-            Native.GlobalMemoryStatusEx(ref mem);
-            eSys.Text = string.Format("CPU {0}%  ·  RAM {1}%", (int)Math.Round(cpu * 100), mem.dwMemoryLoad);
-
             // Ẩn khi có app toàn màn hình (xem phim, game, trình chiếu)
             int qs;
             bool full = cfg.HideFullscreen && Native.SHQueryUserNotificationState(out qs) == 0 && (qs == 2 || qs == 3 || qs == 4);
@@ -2541,16 +2525,6 @@ namespace DynamicIsland
             if (!dragging && !moving && !mouseDownOnIsland) ApplyPosition();
 
             if (IsVisible && !dragging) Native.RaiseTopmost(this);
-        }
-
-        double SampleCpu()
-        {
-            long idle, kernel, user;
-            if (!Native.GetSystemTimes(out idle, out kernel, out user)) return 0;
-            long total = kernel + user;
-            long dTotal = total - prevTotal, dIdle = idle - prevIdle;
-            prevTotal = total; prevIdle = idle;
-            return dTotal > 0 ? Math.Max(0, 1.0 - (double)dIdle / dTotal) : 0;
         }
 
         static bool CapsOn() { return (Native.GetKeyState(0x14) & 1) != 0; }
@@ -2675,7 +2649,7 @@ namespace DynamicIsland
             try { File.AppendAllText(p, DateTime.Now.ToString("HH:mm:ss.fff ") + s + Environment.NewLine); } catch { }
         }
 
-        // Dùng để kiểm thử: --state expanded|activity|settings|focus
+        // Dùng để kiểm thử: --state expanded|expanded-media|expanded-nomedia|activity|settings|focus
         void ApplyDebugArgs(string[] args)
         {
             for (int i = 0; i + 1 < args.Length; i++)
@@ -2683,6 +2657,20 @@ namespace DynamicIsland
                 if (args[i] != "--state") continue;
                 string v = args[i + 1];
                 if (v == "expanded") { pinned = true; SetState(IslandState.Expanded); }
+                if (v == "expanded-nomedia" || v == "expanded-media")
+                {
+                    // Bỏ qua bài đang phát thật, dùng dữ liệu giả để chụp ảnh bố cục
+                    debugMedia = true;
+                    MediaInfo fake = null;
+                    if (v == "expanded-media")
+                        fake = new MediaInfo
+                        {
+                            Title = "Bài hát thử nghiệm có tên khá dài", Artist = "Nghệ sĩ", App = "Spotify", Key = "debug",
+                            Playing = true, Position = TimeSpan.FromSeconds(75), Duration = TimeSpan.FromSeconds(225), PositionAt = DateTime.UtcNow
+                        };
+                    OnMedia(fake);
+                    pinned = true; SetState(IslandState.Expanded);
+                }
                 if (v == "activity") ShowActivity("", Theme.Green, "Đang sạc", "Đã cắm nguồn", lastPct + "%", 600000);
                 if (v == "settings") OpenSettings();
                 if (v == "focus") new FocusPicker(cfg.ImagePath, cfg.FocusX, cfg.FocusY).Show();

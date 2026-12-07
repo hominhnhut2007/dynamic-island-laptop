@@ -7,9 +7,10 @@ xem giờ, pin, bài nhạc/video đang phát… và có thể kéo đi bất k�
 
 ## Tính năng
 
-- **Đồng hồ, pin, CPU/RAM** – thu gọn thành viên thuốc nhỏ, rê chuột hoặc bấm để mở rộng.
+- **Đồng hồ, pin** – thu gọn thành viên thuốc nhỏ, rê chuột hoặc bấm để mở rộng.
 - **Bài đang phát** – Spotify, YouTube trên trình duyệt, Zing MP3, VLC… (mọi app báo nhạc cho Windows): khi mở rộng,
-  ảnh bìa nằm chính giữa đảo, tên bài bên dưới, thanh tiến trình và nút lùi/phát/tới. Báo khi đổi bài.
+  ảnh bìa nằm ở góc trên trái cạnh đồng hồ, tên bài bên dưới, thanh tiến trình và nút lùi/phát/tới. Báo khi đổi bài.
+  Giữa đảo để trống cho nhân vật trong theme; khi không có nhạc, đảo mở rộng chỉ hiện đồng hồ.
 - **Thông báo**: cắm/rút sạc, pin yếu, sạc đầy, Caps Lock.
 - **Kéo đi tự do** – đảo luôn nằm trong màn hình và tự mở về phía còn trống. Tự ẩn khi xem phim/chơi game toàn màn hình.
 - **Theme có chuyển động nhẹ**: Cực quang, Hoàng hôn, Đại dương, Neon, Thiên hà, Phố pixel, Thế giới khối, Anime, Mèo…
@@ -59,7 +60,7 @@ Không tải bằng git? Bấm **Code → Download ZIP**, giải nén, rồi là
 
 | Thao tác | Kết quả |
 |---|---|
-| Rê chuột / bấm vào đảo | Mở rộng: đồng hồ, pin, bài đang phát |
+| Rê chuột / bấm vào đảo | Mở rộng: đồng hồ, bài đang phát |
 | Giữ chuột và kéo | Di chuyển đảo tới bất kỳ đâu |
 | `Ctrl + Alt + I` | Ẩn / hiện đảo |
 | Nút ⚙ (góc dưới trái khi mở rộng), hoặc chuột phải icon ở khay hệ thống | Mở **Tùy chỉnh** |
