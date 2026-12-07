@@ -1,0 +1,10 @@
+# File tạo ra khi build / cài tại chỗ
+DynamicIsland.exe
+*.lnk
+DynamicIsland-CaiDat.cmd
+
+# Font thương mại và ảnh có bản quyền: không đưa lên repo công khai
+fonts/*
+!fonts/README.md
+themes/*
+!themes/README.md
