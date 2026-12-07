@@ -1,16 +1,15 @@
 # Dynamic Island cho laptop Windows
 
 Một "đảo" nhỏ nổi ở mép màn hình, lấy cảm hứng từ Dynamic Island trên điện thoại, dành cho laptop Windows 10/11:
-xem giờ, pin, bài nhạc/video đang phát, hẹn giờ… và có thể kéo đi bất kỳ đâu, đổi theme có chuyển động.
+xem giờ, pin, bài nhạc/video đang phát… và có thể kéo đi bất kỳ đâu, đổi theme có chuyển động.
 
 ![Một số theme](docs/themes.png)
 
 ## Tính năng
 
 - **Đồng hồ, pin, CPU/RAM** – thu gọn thành viên thuốc nhỏ, rê chuột hoặc bấm để mở rộng.
-- **Bài đang phát** – Spotify, YouTube trên trình duyệt, Zing MP3, VLC… (mọi app báo nhạc cho Windows): ảnh bìa, tên bài,
-  thanh tiến trình, nút lùi/phát/tới. Báo khi đổi bài.
-- **Hẹn giờ** nhanh 1/5/15/25 phút, báo khi hết giờ.
+- **Bài đang phát** – Spotify, YouTube trên trình duyệt, Zing MP3, VLC… (mọi app báo nhạc cho Windows): khi mở rộng,
+  ảnh bìa nằm chính giữa đảo, tên bài bên dưới, thanh tiến trình và nút lùi/phát/tới. Báo khi đổi bài.
 - **Thông báo**: cắm/rút sạc, pin yếu, sạc đầy, Caps Lock.
 - **Kéo đi tự do** – đảo luôn nằm trong màn hình và tự mở về phía còn trống. Tự ẩn khi xem phim/chơi game toàn màn hình.
 - **Theme có chuyển động nhẹ**: Cực quang, Hoàng hôn, Đại dương, Neon, Thiên hà, Phố pixel, Thế giới khối, Anime, Mèo…
@@ -60,11 +59,11 @@ Không tải bằng git? Bấm **Code → Download ZIP**, giải nén, rồi là
 
 | Thao tác | Kết quả |
 |---|---|
-| Rê chuột / bấm vào đảo | Mở rộng: đồng hồ, pin, nhạc, hẹn giờ |
+| Rê chuột / bấm vào đảo | Mở rộng: đồng hồ, pin, bài đang phát |
 | Giữ chuột và kéo | Di chuyển đảo tới bất kỳ đâu |
 | `Ctrl + Alt + I` | Ẩn / hiện đảo |
-| Nút ⚙ khi mở rộng, hoặc chuột phải icon ở khay hệ thống | Mở **Tùy chỉnh** |
-| Nút ⏻ khi mở rộng (bấm 2 lần) | Tắt app |
+| Nút ⚙ (góc dưới trái khi mở rộng), hoặc chuột phải icon ở khay hệ thống | Mở **Tùy chỉnh** |
+| Nút ⏻ (góc dưới phải khi mở rộng, bấm 2 lần) | Tắt app |
 
 Trong **Tùy chỉnh** bạn đổi theme, kích thước, màu, độ tối, bật **Khởi động cùng Windows**…
 Với theme **Ảnh của bạn**: chọn ảnh, rồi bấm vào giữa hai mắt nhân vật; nút **Vị trí mắt** để chỉnh lại sau.
