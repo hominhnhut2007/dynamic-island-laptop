@@ -11,6 +11,9 @@ xem giờ, pin, bài nhạc/video đang phát… và có thể kéo đi bất k�
 - **Bài đang phát** – Spotify, YouTube trên trình duyệt, Zing MP3, VLC… (mọi app báo nhạc cho Windows): khi mở rộng,
   ảnh bìa nằm ở góc trên trái cạnh đồng hồ, tên bài bên dưới, thanh tiến trình và nút lùi/phát/tới. Báo khi đổi bài.
   Giữa đảo để trống cho nhân vật trong theme; khi không có nhạc, đảo mở rộng chỉ hiện đồng hồ.
+- **Lời bài hát chạy theo nhạc (Spotify)** – viên thuốc thu gọn và khung mở rộng hiện dòng lời đang hát.
+  Lời lấy từ [LRCLIB](https://lrclib.net) (chỉ gửi tên bài, nghệ sĩ, độ dài bài); bài nào không có lời đồng bộ thì hiện tên bài như cũ.
+  Tắt được trong Tùy chỉnh → "Hiện lời bài hát".
 - **Thông báo**: cắm/rút sạc, pin yếu, sạc đầy, Caps Lock.
 - **Kéo đi tự do** – đảo luôn nằm trong màn hình và tự mở về phía còn trống. Tự ẩn khi xem phim/chơi game toàn màn hình.
 - **Theme có chuyển động nhẹ**: Cực quang, Hoàng hôn, Đại dương, Neon, Thiên hà, Phố pixel, Thế giới khối, Anime, Mèo…

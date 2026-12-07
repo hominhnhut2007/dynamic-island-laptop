@@ -329,6 +329,146 @@ namespace DynamicIsland
         }
     }
 
+    // ================== Lời bài hát chạy theo nhạc (chỉ cho Spotify) ==================
+    // Lấy lời có mốc thời gian (LRC) từ LRCLIB (lrclib.net): miễn phí, không cần tài khoản.
+    // Chỉ gửi tên bài, nghệ sĩ và độ dài bài.
+    class LyricLine { public double T; public string Text; }
+
+    class LyricsService
+    {
+        readonly Dispatcher ui; readonly Action onLoaded;
+        readonly Dictionary<string, List<LyricLine>> cache = new Dictionary<string, List<LyricLine>>();
+        readonly HashSet<string> pending = new HashSet<string>();
+        static readonly System.Text.RegularExpressions.Regex Stamp =
+            new System.Text.RegularExpressions.Regex(@"\[(\d+):(\d+(?:[.:]\d+)?)\]");
+
+        public LyricsService(Dispatcher ui, Action onLoaded) { this.ui = ui; this.onLoaded = onLoaded; }
+
+        // null: đang tải; danh sách rỗng: bài này không có lời đồng bộ
+        public List<LyricLine> Get(MediaInfo m)
+        {
+            List<LyricLine> l;
+            if (cache.TryGetValue(m.Key, out l)) return l;
+            if (pending.Contains(m.Key)) return null;
+            pending.Add(m.Key);
+            string key = m.Key, title = m.Title, artist = m.Artist;
+            double dur = m.Duration.TotalSeconds;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                List<LyricLine> res = null; bool failed = false;
+                try { res = Fetch(title, artist, dur); }
+                catch (Exception ex) { failed = true; IslandWindow.Log("lyrics: " + ex.GetBaseException().Message); }
+                if (failed) Thread.Sleep(30000); // mất mạng: 30 giây sau mới thử lại bài này
+                ui.BeginInvoke(new Action(delegate
+                {
+                    pending.Remove(key);
+                    if (!failed) { cache[key] = res; onLoaded(); }
+                }));
+            });
+            return null;
+        }
+
+        static List<LyricLine> Fetch(string title, string artist, double dur)
+        {
+            string first = artist.Split(',')[0].Trim();
+            string lrc = null;
+            if (dur >= 1)
+            {
+                string d = "&duration=" + (int)Math.Round(dur);
+                lrc = JsonString(Http("https://lrclib.net/api/get?" + Query(title, artist) + d), "syncedLyrics");
+                if (string.IsNullOrEmpty(lrc) && first != artist)
+                    lrc = JsonString(Http("https://lrclib.net/api/get?" + Query(title, first) + d), "syncedLyrics");
+            }
+            if (string.IsNullOrEmpty(lrc))
+                lrc = JsonString(Http("https://lrclib.net/api/search?" + Query(title, first)), "syncedLyrics");
+            return Parse(lrc);
+        }
+
+        static string Query(string title, string artist)
+        {
+            return "track_name=" + Uri.EscapeDataString(title) + "&artist_name=" + Uri.EscapeDataString(artist);
+        }
+
+        static string Http(string url)
+        {
+            System.Net.ServicePointManager.SecurityProtocol |= (System.Net.SecurityProtocolType)3072; // TLS 1.2
+            var req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(url);
+            req.UserAgent = "DynamicIslandLaptop (https://github.com/hominhnhut2007/dynamic-island-laptop)";
+            req.Timeout = 10000; req.ReadWriteTimeout = 10000;
+            try
+            {
+                using (var resp = req.GetResponse())
+                using (var r = new StreamReader(resp.GetResponseStream(), System.Text.Encoding.UTF8))
+                    return r.ReadToEnd();
+            }
+            catch (System.Net.WebException ex)
+            {
+                var hr = ex.Response as System.Net.HttpWebResponse;
+                if (hr != null && hr.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+                throw;
+            }
+        }
+
+        // Lấy giá trị chuỗi đầu tiên (khác null) của khóa trong JSON, đủ dùng cho phản hồi của LRCLIB
+        static string JsonString(string json, string key)
+        {
+            if (json == null) return null;
+            string pat = "\"" + key + "\":";
+            int i = 0;
+            while ((i = json.IndexOf(pat, i, StringComparison.Ordinal)) >= 0)
+            {
+                i += pat.Length;
+                while (i < json.Length && json[i] == ' ') i++;
+                if (i >= json.Length || json[i] != '"') continue;
+                var sb = new System.Text.StringBuilder();
+                for (i++; i < json.Length; i++)
+                {
+                    char c = json[i];
+                    if (c == '"') return sb.ToString();
+                    if (c != '\\') { sb.Append(c); continue; }
+                    if (++i >= json.Length) break;
+                    char e = json[i];
+                    if (e == 'n') sb.Append('\n');
+                    else if (e == 't') sb.Append('\t');
+                    else if (e == 'r' || e == 'b' || e == 'f') { }
+                    else if (e == 'u' && i + 4 < json.Length) { sb.Append((char)Convert.ToInt32(json.Substring(i + 1, 4), 16)); i += 4; }
+                    else sb.Append(e);
+                }
+                return null;
+            }
+            return null;
+        }
+
+        static List<LyricLine> Parse(string lrc)
+        {
+            var list = new List<LyricLine>();
+            if (string.IsNullOrEmpty(lrc)) return list;
+            foreach (var raw in lrc.Split('\n'))
+            {
+                var ms = Stamp.Matches(raw);
+                if (ms.Count == 0) continue;
+                var last = ms[ms.Count - 1];
+                string text = raw.Substring(last.Index + last.Length).Trim();
+                foreach (System.Text.RegularExpressions.Match m in ms)
+                {
+                    double t = int.Parse(m.Groups[1].Value) * 60 +
+                        double.Parse(m.Groups[2].Value.Replace(':', '.'), CultureInfo.InvariantCulture);
+                    list.Add(new LyricLine { T = t, Text = text });
+                }
+            }
+            list.Sort(delegate(LyricLine x, LyricLine y) { return x.T.CompareTo(y.T); });
+            return list;
+        }
+
+        // Dòng đang hát tại giây t (-1: chưa tới dòng đầu)
+        public static int IndexAt(List<LyricLine> l, double t)
+        {
+            int idx = -1;
+            for (int i = 0; i < l.Count; i++) { if (l[i].T <= t) idx = i; else break; }
+            return idx;
+        }
+    }
+
     // ================== Cài đặt (lưu trong HKCU\Software\DynamicIslandLaptop) ==================
     class Settings
     {
@@ -338,6 +478,7 @@ namespace DynamicIsland
         public double FocusX = double.NaN, FocusY = double.NaN; // vị trí mắt nhân vật trong ảnh của bạn (0..1)
         public bool ShowPercent = true, Clock12h = false, ShowSeconds = false, ShowMedia = true, NotifyTrack = true;
         public bool HoverExpand = true, HideFullscreen = true, NotifyPower = true, NotifyCaps = true;
+        public bool ShowLyrics = true;
 
         public static readonly string[] BgNames = { "Đen", "Than chì", "Xanh đêm", "Tím than", "Rêu" };
         public static readonly string[] BgColors = { "#000000", "#1C1C1E", "#0B1A33", "#1E1030", "#0F2018" };
@@ -359,6 +500,7 @@ namespace DynamicIsland
             Size = d.Size; ThemeId = d.ThemeId; BgColor = d.BgColor; Accent = d.Accent; Opacity = d.Opacity; Dim = d.Dim;
             ShowPercent = d.ShowPercent; Clock12h = d.Clock12h; ShowSeconds = d.ShowSeconds; ShowMedia = d.ShowMedia; NotifyTrack = d.NotifyTrack;
             HoverExpand = d.HoverExpand; HideFullscreen = d.HideFullscreen; NotifyPower = d.NotifyPower; NotifyCaps = d.NotifyCaps;
+            ShowLyrics = d.ShowLyrics;
         }
 
         static int GetInt(RegistryKey k, string n, int def) { object v = k.GetValue(n); return v is int ? (int)v : def; }
@@ -391,7 +533,7 @@ namespace DynamicIsland
                 s.ShowSeconds = GetBool(k, "ShowSeconds", false); s.ShowMedia = GetBool(k, "ShowMedia", true);
                 s.NotifyTrack = GetBool(k, "NotifyTrack", true); s.HoverExpand = GetBool(k, "HoverExpand", true);
                 s.HideFullscreen = GetBool(k, "HideFullscreen", true); s.NotifyPower = GetBool(k, "NotifyPower", true);
-                s.NotifyCaps = GetBool(k, "NotifyCaps", true);
+                s.NotifyCaps = GetBool(k, "NotifyCaps", true); s.ShowLyrics = GetBool(k, "ShowLyrics", true);
             }
             if (s.ThemeId == 6 && UiKit.LoadImage(s.ImagePath, 64) == null) s.ThemeId = 0;
             if (!ThemeLayer.Available(s.ThemeId)) s.ThemeId = 0;
@@ -412,7 +554,7 @@ namespace DynamicIsland
                 k.SetValue("ShowSeconds", ShowSeconds ? 1 : 0); k.SetValue("ShowMedia", ShowMedia ? 1 : 0);
                 k.SetValue("NotifyTrack", NotifyTrack ? 1 : 0); k.SetValue("HoverExpand", HoverExpand ? 1 : 0);
                 k.SetValue("HideFullscreen", HideFullscreen ? 1 : 0); k.SetValue("NotifyPower", NotifyPower ? 1 : 0);
-                k.SetValue("NotifyCaps", NotifyCaps ? 1 : 0);
+                k.SetValue("NotifyCaps", NotifyCaps ? 1 : 0); k.SetValue("ShowLyrics", ShowLyrics ? 1 : 0);
             }
         }
     }
@@ -1799,7 +1941,7 @@ namespace DynamicIsland
     // ================== Đảo ==================
     class IslandWindow : Window
     {
-        const double CompactW = 200, CompactMediaW = 270, CompactH = 34;
+        const double CompactW = 200, CompactMediaW = 270, CompactLyricsW = 380, CompactH = 34;
         const double ActivityW = 350, ActivityH = 50;
         const double ExpandedW = 460, ExpandedH = 214;
         const double Pad = 16; // chỗ cho bóng đổ quanh đảo
@@ -1828,6 +1970,8 @@ namespace DynamicIsland
         TextBlock eTime, eDate, ePlayGlyph, ePin;
         Border eArt; TextBlock eArtGlyph, eMTitle, eMSub, eMPos, eMDur; Grid eMProgress, eMTrack; Border eMFill;
         FrameworkElement eTxtRow, eCtl; bool? eHasMedia; bool debugMedia;
+        // lời bài hát
+        TextBlock eLyric; LyricsService lyrics; bool lyricsOn; string lyricText;
         Border ePower; TextBlock ePowerGlyph, ePowerText; bool powerArmed;
 
         readonly DispatcherTimer slowTick, fastTick, activityTimer, hoverTimer, leaveTimer, powerTimer, dragTimer, moveTimer;
@@ -1935,6 +2079,7 @@ namespace DynamicIsland
                 ApplyPosition();
                 SlowUpdate();
                 slowTick.Start(); fastTick.Start();
+                lyrics = new LyricsService(Dispatcher, delegate { UpdateLyrics(); });
                 try { media = new MediaWatcher(Dispatcher, delegate(MediaInfo mi) { if (!debugMedia) OnMedia(mi); }); }
                 catch (Exception ex) { Log("media init: " + ex.Message); }
                 ApplyDebugArgs(args);
@@ -2064,7 +2209,11 @@ namespace DynamicIsland
             var txt = new StackPanel { Margin = new Thickness(2, 8, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, MaxWidth = 190 };
             eMTitle = Trim(UiKit.Text("", 14, Brushes.White, FontWeights.SemiBold));
             eMSub = Trim(UiKit.Text("", 12, Theme.Gray, FontWeights.Normal));
-            txt.Children.Add(eMTitle); txt.Children.Add(eMSub);
+            // Lời bài hát (Spotify): thay chỗ dòng nghệ sĩ, tối đa 2 dòng
+            eLyric = UiKit.Text("", 12.5, accent, FontWeights.SemiBold);
+            eLyric.TextWrapping = TextWrapping.Wrap; eLyric.TextTrimming = TextTrimming.CharacterEllipsis;
+            eLyric.MaxHeight = 34; eLyric.Margin = new Thickness(0, 1, 0, 0); eLyric.Visibility = Visibility.Collapsed;
+            txt.Children.Add(eMTitle); txt.Children.Add(eMSub); txt.Children.Add(eLyric);
             eTxtRow = txt;
 
             // Hàng 3: thanh tiến trình rộng hết đảo (ẩn nhưng vẫn giữ chỗ khi không có nhạc để bố cục không nhảy)
@@ -2158,7 +2307,7 @@ namespace DynamicIsland
             neonBorder = nb;
             if (neonBorder != null) neonBorder.CornerRadius = new CornerRadius(Math.Min(island.ActualHeight / 2, 34));
 
-            eMFill.Background = accent;
+            eMFill.Background = accent; eLyric.Foreground = accent;
             hAlign = -1; // bắt buộc tính lại căn lề
             ApplyPosition();
             if (!cfg.HideFullscreen && hiddenByFullscreen) { hiddenByFullscreen = false; UpdateVisibility(); }
@@ -2274,7 +2423,8 @@ namespace DynamicIsland
         // ---------- chuyển trạng thái + hiệu ứng ----------
         double CompactWidthNow()
         {
-            return cMedia.Visibility == Visibility.Visible ? CompactMediaW : CompactW;
+            if (cMedia.Visibility != Visibility.Visible) return CompactW;
+            return lyricsOn ? CompactLyricsW : CompactMediaW;
         }
 
         void SetState(IslandState s)
@@ -2415,7 +2565,7 @@ namespace DynamicIsland
             {
                 if (!ReferenceEquals(m.Thumb, artBytes)) SetArt(m.Thumb);
                 eMTitle.Text = m.Title; eMSub.Text = SubText(m);
-                cMTitle.Text = m.Title;
+                if (!lyricsOn) cMTitle.Text = m.Title;
                 ePlayGlyph.Text = m.Playing ? "" : "";
                 cEq.Set(m.Playing, accent);
                 bool changed = oldKey != null && m.Key != oldKey || oldKey == null && mediaSeen;
@@ -2423,9 +2573,51 @@ namespace DynamicIsland
                     ShowTrackActivity(m);
             }
             mediaSeen = true;
+            UpdateLyrics();
             RefreshCompactMode();
             ApplyExpandedLayout();
             UpdateProgress();
+        }
+
+        // Vị trí đang phát, ước lượng tiếp từ lần cập nhật cuối của app phát nhạc
+        static TimeSpan CurrentPos(MediaInfo m)
+        {
+            var pos = m.Position;
+            var since = DateTime.UtcNow - m.PositionAt;
+            if (m.Playing && since > TimeSpan.Zero && since < TimeSpan.FromHours(6)) pos += since;
+            if (m.Duration > TimeSpan.Zero && pos > m.Duration) pos = m.Duration;
+            if (pos < TimeSpan.Zero) pos = TimeSpan.Zero;
+            return pos;
+        }
+
+        // Spotify + có lời đồng bộ: viên thuốc thu gọn (rộng hơn) và dòng dưới tên bài khi mở rộng chạy theo lời
+        void UpdateLyrics()
+        {
+            var m = curMedia;
+            List<LyricLine> l = null;
+            if (m != null && cfg.ShowLyrics && lyrics != null && MediaWatcher.AppName(m.App) == "Spotify")
+                l = lyrics.Get(m);
+            bool on = l != null && l.Count > 0;
+            if (on != lyricsOn)
+            {
+                lyricsOn = on; lyricText = null;
+                eMSub.Visibility = on ? Visibility.Collapsed : Visibility.Visible;
+                eLyric.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+                if (!on) cMTitle.Text = m == null ? "" : m.Title;
+                RefreshCompactMode();
+            }
+            if (!on) return;
+            int i = LyricsService.IndexAt(l, CurrentPos(m).TotalSeconds + 0.2);
+            string text = i < 0 || l[i].Text.Length == 0 ? "♪" : l[i].Text;
+            if (text == lyricText) return;
+            lyricText = text;
+            ShowLyricLine(cMTitle, text); ShowLyricLine(eLyric, text);
+        }
+
+        static void ShowLyricLine(TextBlock t, string s)
+        {
+            t.Text = s;
+            t.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.2, 1, TimeSpan.FromMilliseconds(240)));
         }
 
         void SetArt(byte[] data)
@@ -2454,11 +2646,7 @@ namespace DynamicIsland
             if (m == null) { eMProgress.Visibility = Visibility.Collapsed; return; }
             if (m.Duration.TotalSeconds < 1) { eMProgress.Visibility = Visibility.Hidden; return; }
             eMProgress.Visibility = Visibility.Visible;
-            var pos = m.Position;
-            var since = DateTime.UtcNow - m.PositionAt;
-            if (m.Playing && since > TimeSpan.Zero && since < TimeSpan.FromHours(6)) pos += since;
-            if (pos > m.Duration) pos = m.Duration;
-            if (pos < TimeSpan.Zero) pos = TimeSpan.Zero;
+            var pos = CurrentPos(m);
             eMFill.Width = eMTrack.ActualWidth * pos.TotalSeconds / m.Duration.TotalSeconds;
             eMPos.Text = Fmt(pos); eMDur.Text = Fmt(m.Duration);
         }
@@ -2541,6 +2729,7 @@ namespace DynamicIsland
             }
             if (cfg.ShowSeconds) UpdateClock();
             if (state == IslandState.Expanded) UpdateProgress();
+            if (lyricsOn) UpdateLyrics();
         }
 
         void UpdateVisibility()
@@ -2649,7 +2838,8 @@ namespace DynamicIsland
             try { File.AppendAllText(p, DateTime.Now.ToString("HH:mm:ss.fff ") + s + Environment.NewLine); } catch { }
         }
 
-        // Dùng để kiểm thử: --state expanded|expanded-media|expanded-nomedia|activity|settings|focus
+        // Dùng để kiểm thử: --state expanded|expanded-media|expanded-nomedia|compact-media|activity|settings|focus
+        // (expanded-media / compact-media giả lập một bài thật đang phát trên Spotify để thử lời bài hát)
         void ApplyDebugArgs(string[] args)
         {
             for (int i = 0; i + 1 < args.Length; i++)
@@ -2657,19 +2847,19 @@ namespace DynamicIsland
                 if (args[i] != "--state") continue;
                 string v = args[i + 1];
                 if (v == "expanded") { pinned = true; SetState(IslandState.Expanded); }
-                if (v == "expanded-nomedia" || v == "expanded-media")
+                if (v == "expanded-nomedia" || v == "expanded-media" || v == "compact-media")
                 {
                     // Bỏ qua bài đang phát thật, dùng dữ liệu giả để chụp ảnh bố cục
                     debugMedia = true;
                     MediaInfo fake = null;
-                    if (v == "expanded-media")
+                    if (v != "expanded-nomedia")
                         fake = new MediaInfo
                         {
-                            Title = "Bài hát thử nghiệm có tên khá dài", Artist = "Nghệ sĩ", App = "Spotify", Key = "debug",
-                            Playing = true, Position = TimeSpan.FromSeconds(75), Duration = TimeSpan.FromSeconds(225), PositionAt = DateTime.UtcNow
+                            Title = "Shape of You", Artist = "Ed Sheeran", App = "Spotify.exe", Key = "debug",
+                            Playing = true, Position = TimeSpan.FromSeconds(75), Duration = TimeSpan.FromSeconds(233), PositionAt = DateTime.UtcNow
                         };
                     OnMedia(fake);
-                    pinned = true; SetState(IslandState.Expanded);
+                    if (v != "compact-media") { pinned = true; SetState(IslandState.Expanded); }
                 }
                 if (v == "activity") ShowActivity("", Theme.Green, "Đang sạc", "Đã cắm nguồn", lastPct + "%", 600000);
                 if (v == "settings") OpenSettings();
@@ -2944,6 +3134,7 @@ namespace DynamicIsland
             right.Children.Add(Card(
                 Row("Hiện bài đang phát", "Nhạc, YouTube, Spotify…", Toggle(cfg.ShowMedia, delegate(bool v) { cfg.ShowMedia = v; })),
                 Row("Báo khi đổi bài", null, Toggle(cfg.NotifyTrack, delegate(bool v) { cfg.NotifyTrack = v; })),
+                Row("Hiện lời bài hát", "Spotify · lời lấy từ lrclib.net", Toggle(cfg.ShowLyrics, delegate(bool v) { cfg.ShowLyrics = v; })),
                 Row("Hiện % pin", null, Toggle(cfg.ShowPercent, delegate(bool v) { cfg.ShowPercent = v; })),
                 Row("Đồng hồ 12 giờ", "Ví dụ 7:30 CH", Toggle(cfg.Clock12h, delegate(bool v) { cfg.Clock12h = v; })),
                 Row("Hiện giây", "Trên viên thuốc thu gọn", Toggle(cfg.ShowSeconds, delegate(bool v) { cfg.ShowSeconds = v; }))
