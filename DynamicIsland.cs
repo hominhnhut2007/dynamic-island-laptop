@@ -11,6 +11,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -107,7 +108,50 @@ namespace DynamicIsland
 
     static class UiKit
     {
+        // Độ đậm gốc của chữ (chỉ gắn cho chữ, không gắn cho icon) để đổi font qua lại mà không mất kiểu
+        static readonly DependencyProperty BaseWeightProperty =
+            DependencyProperty.RegisterAttached("BaseWeight", typeof(object), typeof(UiKit), new PropertyMetadata(null));
+
         public static TextBlock Text(string s, double size, Brush fg, FontWeight w)
+        {
+            var t = MakeText(s, size, fg, w);
+            t.SetValue(BaseWeightProperty, w);
+            return t;
+        }
+
+        // Đổi font cho mọi chữ bên trong root; custom == null: về font mặc định của app
+        public static void ApplyFont(DependencyObject root, FontFamily custom)
+        {
+            var t = root as TextBlock;
+            if (t != null)
+            {
+                object w = t.GetValue(BaseWeightProperty);
+                if (w != null) StyleText(t, (FontWeight)w, custom);
+                return;
+            }
+            foreach (var c in LogicalTreeHelper.GetChildren(root))
+            {
+                var d = c as DependencyObject;
+                if (d != null) ApplyFont(d, custom);
+            }
+        }
+
+        static void StyleText(TextBlock t, FontWeight w, FontFamily custom)
+        {
+            if (custom != null)
+            {
+                t.FontFamily = custom; t.FontWeight = w;
+                // Có font dòng rất cao: cố định chiều cao dòng để không đẩy lệch bố cục đảo
+                t.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+                t.LineHeight = Math.Ceiling(t.FontSize * 1.33);
+                return;
+            }
+            var d = MakeText("", t.FontSize, t.Foreground, w);
+            t.FontFamily = d.FontFamily; t.FontWeight = d.FontWeight;
+            t.ClearValue(TextBlock.LineStackingStrategyProperty); t.ClearValue(TextBlock.LineHeightProperty);
+        }
+
+        static TextBlock MakeText(string s, double size, Brush fg, FontWeight w)
         {
             if (Theme.CustomFont)
             {
@@ -157,6 +201,119 @@ namespace DynamicIsland
                 return b;
             }
             catch { return null; }
+        }
+    }
+
+    // ================== Font người dùng tự chọn cho đảo ==================
+    public class FontItem
+    {
+        public string Name { get; set; }        // tên hiện trong danh sách
+        public string Family { get; set; }      // tên họ font; rỗng = mặc định của app
+        public string Dir { get; set; }         // thư mục chứa font đã thêm từ file; rỗng = font có sẵn trong Windows
+        public FontFamily Face { get; set; }
+    }
+
+    static class UserFonts
+    {
+        // Mỗi lần thêm nằm trong một thư mục con riêng, vì WPF nhớ danh sách font của thư mục đã đọc
+        static readonly string Root = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"DynamicIslandLaptop\fonts");
+
+        // null: dùng font mặc định của app
+        public static FontFamily Resolve(string family, string dir)
+        {
+            if (string.IsNullOrEmpty(family)) return null;
+            try
+            {
+                string esc = family.Replace(",", ",,"); // dấu phẩy ngăn cách các font dự phòng
+                if (string.IsNullOrEmpty(dir)) return new FontFamily(esc + ", Segoe UI");
+                if (!Directory.Exists(dir)) return null;
+                return new FontFamily(new Uri(dir.TrimEnd('\\') + "\\"), "./#" + esc + ", Segoe UI");
+            }
+            catch (Exception ex) { IslandWindow.Log("font: " + ex.Message); return null; }
+        }
+
+        static string FamilyName(FontFamily f)
+        {
+            string n;
+            if (f.FamilyNames.TryGetValue(System.Windows.Markup.XmlLanguage.GetLanguage("en-us"), out n)) return n;
+            foreach (var v in f.FamilyNames.Values) return v;
+            return "";
+        }
+
+        static List<FontItem> ReadDir(string dir)
+        {
+            var list = new List<FontItem>();
+            try
+            {
+                foreach (var f in Fonts.GetFontFamilies(dir.TrimEnd('\\') + "\\"))
+                {
+                    string n = FamilyName(f);
+                    if (n.Length == 0) continue;
+                    var face = Resolve(n, dir);
+                    if (face != null) list.Add(new FontItem { Name = n + "  (đã thêm)", Family = n, Dir = dir, Face = face });
+                }
+            }
+            catch (Exception ex) { IslandWindow.Log("font dir: " + ex.Message); }
+            return list;
+        }
+
+        // Mặc định, rồi font đã thêm từ file (mới nhất trước), rồi font có sẵn trong Windows
+        public static List<FontItem> All()
+        {
+            var list = new List<FontItem> { new FontItem { Name = "Mặc định", Family = "", Dir = "", Face = Theme.Ui } };
+            if (Directory.Exists(Root))
+            {
+                var dirs = Directory.GetDirectories(Root);
+                Array.Sort(dirs, StringComparer.OrdinalIgnoreCase); Array.Reverse(dirs);
+                var seen = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+                foreach (var d in dirs)
+                    foreach (var it in ReadDir(d))
+                        if (!seen.ContainsKey(it.Family)) { seen[it.Family] = true; list.Add(it); }
+            }
+            var sys = new List<FontItem>();
+            foreach (var f in Fonts.SystemFontFamilies)
+            {
+                string n = f.Source;
+                if (string.IsNullOrEmpty(n) || IsSymbol(n)) continue;
+                sys.Add(new FontItem { Name = n, Family = n, Dir = "", Face = f });
+            }
+            sys.Sort(delegate(FontItem a, FontItem b) { return string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase); });
+            list.AddRange(sys);
+            return list;
+        }
+
+        // Font chỉ có ký hiệu, không dùng làm chữ được
+        static bool IsSymbol(string n)
+        {
+            foreach (var x in new[] { "Wingdings", "Webdings", "Marlett", "MDL2", "Fluent Icons", "Symbol", "MT Extra", "Bookshelf" })
+                if (n.IndexOf(x, StringComparison.OrdinalIgnoreCase) >= 0) return true;
+            return false;
+        }
+
+        // Chép file font vào %APPDATA%; trả về các họ font đọc được (rỗng nếu file hỏng)
+        public static List<FontItem> Import(string[] files)
+        {
+            string dir = Path.Combine(Root, DateTime.Now.Ticks.ToString(CultureInfo.InvariantCulture));
+            Directory.CreateDirectory(dir);
+            // Đổi tên file để ký tự lạ (#, %) không làm hỏng đường dẫn font
+            for (int i = 0; i < files.Length; i++)
+                File.Copy(files[i], Path.Combine(dir, "font" + i + Path.GetExtension(files[i]).ToLowerInvariant()));
+            var list = ReadDir(dir);
+            if (list.Count == 0) { try { Directory.Delete(dir, true); } catch { } }
+            return list;
+        }
+
+        public static bool HasVietnamese(FontFamily f)
+        {
+            try
+            {
+                GlyphTypeface g;
+                if (!new Typeface(f, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal).TryGetGlyphTypeface(out g)) return true;
+                foreach (char c in "ăđơưếỡậ") if (!g.CharacterToGlyphMap.ContainsKey(c)) return false;
+            }
+            catch { }
+            return true;
         }
     }
 
@@ -480,6 +637,7 @@ namespace DynamicIsland
         public bool HoverExpand = true, HideFullscreen = true, NotifyPower = true, NotifyCaps = true;
         public bool ShowLyrics = true;
         public int LyricStyle = 0; // 0: chữ nghiêng, 1: kiểu story Instagram
+        public string FontName = "", FontDir = ""; // font của đảo; rỗng = mặc định (xem UserFonts)
 
         public static readonly string[] BgNames = { "Đen", "Than chì", "Xanh đêm", "Tím than", "Rêu" };
         public static readonly string[] BgColors = { "#000000", "#1C1C1E", "#0B1A33", "#1E1030", "#0F2018" };
@@ -502,6 +660,7 @@ namespace DynamicIsland
             ShowPercent = d.ShowPercent; Clock12h = d.Clock12h; ShowSeconds = d.ShowSeconds; ShowMedia = d.ShowMedia; NotifyTrack = d.NotifyTrack;
             HoverExpand = d.HoverExpand; HideFullscreen = d.HideFullscreen; NotifyPower = d.NotifyPower; NotifyCaps = d.NotifyCaps;
             ShowLyrics = d.ShowLyrics; LyricStyle = d.LyricStyle;
+            FontName = d.FontName; FontDir = d.FontDir;
         }
 
         static int GetInt(RegistryKey k, string n, int def) { object v = k.GetValue(n); return v is int ? (int)v : def; }
@@ -536,6 +695,7 @@ namespace DynamicIsland
                 s.HideFullscreen = GetBool(k, "HideFullscreen", true); s.NotifyPower = GetBool(k, "NotifyPower", true);
                 s.NotifyCaps = GetBool(k, "NotifyCaps", true); s.ShowLyrics = GetBool(k, "ShowLyrics", true);
                 s.LyricStyle = Clamp(GetInt(k, "LyricStyle", s.LyricStyle), 0, 1);
+                s.FontName = (k.GetValue("FontName") as string) ?? ""; s.FontDir = (k.GetValue("FontDir") as string) ?? "";
             }
             if (s.ThemeId == 6 && UiKit.LoadImage(s.ImagePath, 64) == null) s.ThemeId = 0;
             if (!ThemeLayer.Available(s.ThemeId)) s.ThemeId = 0;
@@ -558,6 +718,7 @@ namespace DynamicIsland
                 k.SetValue("HideFullscreen", HideFullscreen ? 1 : 0); k.SetValue("NotifyPower", NotifyPower ? 1 : 0);
                 k.SetValue("NotifyCaps", NotifyCaps ? 1 : 0); k.SetValue("ShowLyrics", ShowLyrics ? 1 : 0);
                 k.SetValue("LyricStyle", LyricStyle);
+                k.SetValue("FontName", FontName ?? ""); k.SetValue("FontDir", FontDir ?? "");
             }
         }
     }
@@ -1954,6 +2115,7 @@ namespace DynamicIsland
         readonly Settings cfg;
         double S = 1;
         Brush accent = Theme.Orange;
+        FontFamily userFont; // null: font mặc định
 
         // vị trí: tâm của viên thuốc (DIP), hướng mở rộng tự chọn theo chỗ trống
         double cx, cy; int hAlign = -1; bool vBottom;
@@ -2318,7 +2480,7 @@ namespace DynamicIsland
             if (neonBorder != null) neonBorder.CornerRadius = new CornerRadius(Math.Min(island.ActualHeight / 2, 34));
 
             eMFill.Background = accent;
-            ApplyLyricStyle();
+            ApplyFont();
             hAlign = -1; // bắt buộc tính lại căn lề
             ApplyPosition();
             if (!cfg.HideFullscreen && hiddenByFullscreen) { hiddenByFullscreen = false; UpdateVisibility(); }
@@ -2327,6 +2489,16 @@ namespace DynamicIsland
                 UpdateClock(); UpdateBattery(false);
                 OnMedia(curMedia);
             }
+        }
+
+        // Font chỉ đổi trên đảo; cửa sổ Tùy chỉnh giữ font mặc định để luôn đọc được
+        public void ApplyFont()
+        {
+            userFont = UserFonts.Resolve(cfg.FontName, cfg.FontDir);
+            UiKit.ApplyFont(compactView, userFont);
+            UiKit.ApplyFont(activityView, userFont);
+            UiKit.ApplyFont(expandedView, userFont);
+            ApplyLyricStyle();
         }
 
         // ---------- vị trí tự do ----------
@@ -2628,7 +2800,7 @@ namespace DynamicIsland
         {
             if (StoryLyrics)
             {
-                eLyric.FontFamily = new FontFamily("Segoe UI Black, Arial Black, Segoe UI");
+                eLyric.FontFamily = userFont ?? new FontFamily("Segoe UI Black, Arial Black, Segoe UI");
                 eLyric.FontWeight = FontWeights.Black; eLyric.FontStyle = FontStyles.Normal;
                 eLyric.Foreground = Brushes.White; eLyric.TextAlignment = TextAlignment.Left;
                 eLyric.TextTrimming = TextTrimming.None;
@@ -2637,7 +2809,7 @@ namespace DynamicIsland
             else
             {
                 var proto = UiKit.Text("", 13, accent, FontWeights.Normal);
-                eLyric.FontFamily = proto.FontFamily; eLyric.FontWeight = proto.FontWeight; eLyric.FontStyle = FontStyles.Italic;
+                eLyric.FontFamily = userFont ?? proto.FontFamily; eLyric.FontWeight = proto.FontWeight; eLyric.FontStyle = FontStyles.Italic;
                 eLyric.Foreground = accent; eLyric.TextAlignment = TextAlignment.Right;
                 eLyric.TextTrimming = TextTrimming.CharacterEllipsis;
                 eLyric.FontSize = 13; eLyric.LineHeight = 17; eLyric.MaxHeight = 4 * 17;
@@ -2890,7 +3062,7 @@ namespace DynamicIsland
             try { File.AppendAllText(p, DateTime.Now.ToString("HH:mm:ss.fff ") + s + Environment.NewLine); } catch { }
         }
 
-        // Dùng để kiểm thử: --state expanded|expanded-media|expanded-nomedia|compact-media|activity|settings|focus
+        // Dùng để kiểm thử: --state expanded|expanded-media|expanded-nomedia|compact-media|activity|settings|focus|font
         // (expanded-media / compact-media giả lập một bài thật đang phát trên Spotify để thử lời bài hát)
         void ApplyDebugArgs(string[] args)
         {
@@ -2917,6 +3089,7 @@ namespace DynamicIsland
                 }
                 if (v == "activity") ShowActivity("", Theme.Green, "Đang sạc", "Đã cắm nguồn", lastPct + "%", 600000);
                 if (v == "settings") OpenSettings();
+                if (v == "font") new FontPicker(this, cfg).Show();
                 if (v == "focus") new FocusPicker(cfg.ImagePath, cfg.FocusX, cfg.FocusY).Show();
             }
         }
@@ -3040,6 +3213,186 @@ namespace DynamicIsland
         {
             compactBox.Child = WithText(MoreScenes.UserPhoto(path, FX, FY, 900, false), true);
             expandedBox.Child = WithText(MoreScenes.UserPhoto(path, FX, FY, 900, false), false);
+        }
+    }
+
+    // ================== Cửa sổ chọn font chữ cho đảo ==================
+    // Bấm một font là đảo đổi ngay; có ô tìm và nút thêm font từ file.
+    class FontPicker : Window
+    {
+        readonly IslandWindow owner; readonly Settings cfg;
+        List<FontItem> all; TextBox search; ListBox list; TextBlock note; bool loading;
+
+        public FontPicker(IslandWindow owner, Settings cfg)
+        {
+            this.owner = owner; this.cfg = cfg;
+            Title = "Chọn font chữ";
+            WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent;
+            ResizeMode = ResizeMode.NoResize; SizeToContent = SizeToContent.WidthAndHeight;
+            WindowStartupLocation = WindowStartupLocation.CenterOwner; Topmost = true; ShowInTaskbar = false;
+            FontFamily = Theme.Ui;
+            TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
+            KeyDown += delegate(object s, KeyEventArgs e) { if (e.Key == Key.Escape) Close(); };
+            all = UserFonts.All();
+            Content = Build();
+            Fill();
+            Loaded += delegate { search.Focus(); if (list.SelectedItem != null) list.ScrollIntoView(list.SelectedItem); };
+        }
+
+        UIElement Build()
+        {
+            var root = new Border
+            {
+                Background = Theme.Hex("#1C1C1E"), CornerRadius = new CornerRadius(18), BorderBrush = Theme.Hex("#3A3A3C"),
+                BorderThickness = new Thickness(1), Padding = new Thickness(22, 16, 22, 18), Margin = new Thickness(20),
+                Effect = new DropShadowEffect { BlurRadius = 28, ShadowDepth = 6, Direction = 270, Opacity = 0.55 }
+            };
+            var stack = new StackPanel { Width = 470 };
+            var head = new StackPanel { Background = Brushes.Transparent };
+            head.Children.Add(UiKit.Text("Chọn font chữ", 18, Brushes.White, FontWeights.SemiBold));
+            head.Children.Add(UiKit.Text("Bấm vào một font, chữ trên đảo đổi ngay", 12, Theme.Gray, FontWeights.Normal));
+            head.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                if (e.ButtonState == MouseButtonState.Pressed) { try { DragMove(); } catch (InvalidOperationException) { } }
+            };
+            stack.Children.Add(head);
+
+            // Ô tìm font
+            search = new TextBox
+            {
+                Background = Brushes.Transparent, BorderThickness = new Thickness(0), Foreground = Brushes.White,
+                CaretBrush = Brushes.White, FontSize = 13.5, VerticalContentAlignment = VerticalAlignment.Center
+            };
+            var hint = UiKit.Text("Tìm font…", 13.5, Theme.Gray, FontWeights.Normal);
+            hint.IsHitTestVisible = false; hint.Margin = new Thickness(3, 0, 0, 0);
+            search.TextChanged += delegate { hint.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed; Fill(); };
+            var box = new Grid(); box.Children.Add(search); box.Children.Add(hint);
+            stack.Children.Add(new Border
+            {
+                Background = Theme.Hex("#2C2C2E"), CornerRadius = new CornerRadius(8), Padding = new Thickness(8, 6, 8, 6),
+                Margin = new Thickness(0, 14, 0, 8), Child = box
+            });
+
+            // Danh sách: tên font (chữ mặc định, luôn đọc được) + chữ mẫu bằng chính font đó
+            list = new ListBox
+            {
+                Height = 340, Background = Theme.Hex("#2C2C2E"), BorderThickness = new Thickness(0), Padding = new Thickness(4),
+                ItemTemplate = ItemTemplateOf(), ItemContainerStyle = ItemStyle(), HorizontalContentAlignment = HorizontalAlignment.Stretch
+            };
+            ScrollViewer.SetHorizontalScrollBarVisibility(list, ScrollBarVisibility.Disabled);
+            list.SelectionChanged += delegate
+            {
+                var it = list.SelectedItem as FontItem;
+                if (loading || it == null) return;
+                cfg.FontName = it.Family; cfg.FontDir = it.Dir; cfg.Save();
+                owner.ApplyFont();
+                UpdateNote(it);
+            };
+            stack.Children.Add(list);
+
+            note = UiKit.Text("", 12, Theme.Orange, FontWeights.Normal);
+            note.Margin = new Thickness(2, 8, 0, 0); note.MinHeight = 18;
+            stack.Children.Add(note);
+
+            var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 8, 0, 0) };
+            btns.Children.Add(SettingsWindow.PillButton("Thêm từ file…", false, delegate { ImportFiles(); }));
+            btns.Children.Add(SettingsWindow.PillButton("Mặc định", false, delegate { search.Text = ""; list.SelectedItem = all[0]; list.ScrollIntoView(all[0]); }));
+            btns.Children.Add(SettingsWindow.PillButton("Xong", true, delegate { Close(); }));
+            stack.Children.Add(btns);
+            root.Child = stack;
+            return root;
+        }
+
+        static DataTemplate ItemTemplateOf()
+        {
+            var name = new FrameworkElementFactory(typeof(TextBlock));
+            name.SetBinding(TextBlock.TextProperty, new Binding("Name"));
+            name.SetValue(FrameworkElement.WidthProperty, 210.0);
+            name.SetValue(TextBlock.FontSizeProperty, 13.0);
+            name.SetValue(TextBlock.ForegroundProperty, Brushes.White);
+            name.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
+            name.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+            var sample = new FrameworkElementFactory(typeof(TextBlock));
+            sample.SetValue(TextBlock.TextProperty, "12:34  Tiếng Việt");
+            sample.SetBinding(TextBlock.FontFamilyProperty, new Binding("Face"));
+            sample.SetValue(TextBlock.FontSizeProperty, 16.0);
+            sample.SetValue(TextBlock.ForegroundProperty, Brushes.White);
+            sample.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
+            sample.SetValue(FrameworkElement.MarginProperty, new Thickness(12, 0, 0, 0));
+            sample.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+            var row = new FrameworkElementFactory(typeof(DockPanel));
+            row.SetValue(FrameworkElement.HeightProperty, 30.0);
+            row.AppendChild(name); row.AppendChild(sample);
+            return new DataTemplate { VisualTree = row };
+        }
+
+        // Dòng đang chọn tô xám kiểu app, thay cho màu xanh nhạt mặc định của Windows
+        static Style ItemStyle()
+        {
+            var bd = new FrameworkElementFactory(typeof(Border), "bd");
+            bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
+            bd.SetValue(Border.PaddingProperty, new Thickness(8, 0, 8, 0));
+            bd.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+            bd.AppendChild(new FrameworkElementFactory(typeof(ContentPresenter)));
+            var tpl = new ControlTemplate(typeof(ListBoxItem)) { VisualTree = bd };
+            var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+            hover.Setters.Add(new Setter(Border.BackgroundProperty, Theme.Hex("#3A3A3C"), "bd"));
+            var sel = new Trigger { Property = ListBoxItem.IsSelectedProperty, Value = true };
+            sel.Setters.Add(new Setter(Border.BackgroundProperty, Theme.Hex("#636366"), "bd"));
+            tpl.Triggers.Add(hover); tpl.Triggers.Add(sel);
+            var st = new Style(typeof(ListBoxItem));
+            st.Setters.Add(new Setter(Control.TemplateProperty, tpl));
+            st.Setters.Add(new Setter(FrameworkElement.CursorProperty, Cursors.Hand));
+            return st;
+        }
+
+        // Lọc theo ô tìm và đánh dấu font đang dùng (không tính là người dùng vừa chọn)
+        void Fill()
+        {
+            string q = search.Text.Trim();
+            var shown = new List<FontItem>(); FontItem cur = null;
+            foreach (var it in all)
+            {
+                if (q.Length > 0 && it.Name.IndexOf(q, StringComparison.CurrentCultureIgnoreCase) < 0) continue;
+                shown.Add(it);
+                if (it.Family == cfg.FontName && it.Dir == cfg.FontDir) cur = it;
+            }
+            loading = true;
+            list.ItemsSource = shown; list.SelectedItem = cur;
+            loading = false;
+            if (cur != null) UpdateNote(cur);
+        }
+
+        void UpdateNote(FontItem it)
+        {
+            note.Text = UserFonts.HasVietnamese(it.Face) ? "" : "Font này thiếu dấu tiếng Việt: các chữ thiếu sẽ hiện bằng font khác.";
+        }
+
+        void ImportFiles()
+        {
+            var dlg = new OpenFileDialog
+            {
+                Title = "Chọn file font (chọn nhiều file nếu font có bản đậm riêng)",
+                Filter = "Font|*.ttf;*.otf;*.ttc", Multiselect = true
+            };
+            if (dlg.ShowDialog(this) != true) return;
+            List<FontItem> added;
+            try { added = UserFonts.Import(dlg.FileNames); }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Không thêm được font: " + ex.Message, "Dynamic Island");
+                return;
+            }
+            if (added.Count == 0)
+            {
+                MessageBox.Show(this, "Không đọc được file font này. Hãy thử một file TTF hoặc OTF khác.", "Dynamic Island");
+                return;
+            }
+            // Bản cũ cùng tên được thay bằng bản vừa thêm
+            all.RemoveAll(delegate(FontItem o) { return o.Dir.Length > 0 && added.Exists(delegate(FontItem n) { return string.Equals(n.Family, o.Family, StringComparison.OrdinalIgnoreCase); }); });
+            all.InsertRange(1, added);
+            search.Text = ""; Fill();
+            list.SelectedItem = added[0]; list.ScrollIntoView(added[0]);
         }
     }
 
@@ -3172,6 +3525,11 @@ namespace DynamicIsland
 
             left.Children.Add(Section("GIAO DIỆN"));
             left.Children.Add(Card(
+                Row("Font chữ", cfg.FontName.Length == 0 ? "Mặc định" : cfg.FontName, PillButton("Đổi font", false, delegate
+                {
+                    new FontPicker(owner, cfg) { Owner = this }.ShowDialog();
+                    Refresh();
+                })),
                 Row("Kích thước", null, Segmented(new[] { "Nhỏ", "Vừa", "Lớn" }, cfg.Size, delegate(int i) { cfg.Size = i; })),
                 Row("Màu nhấn", null, Swatches(Settings.AccentColors, Settings.AccentNames, cfg.Accent, delegate(int i) { cfg.Accent = i; })),
                 Row("Độ đậm nền", null, Segmented(new[] { "60%", "75%", "90%", "100%" }, Array.IndexOf(OpacityValues, cfg.Opacity), delegate(int i) { cfg.Opacity = OpacityValues[i]; }))

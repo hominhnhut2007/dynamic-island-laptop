@@ -18,6 +18,7 @@ xem giờ, pin, bài nhạc/video đang phát… và có thể kéo đi bất k�
 - **Kéo đi tự do** – đảo luôn nằm trong màn hình và tự mở về phía còn trống. Tự ẩn khi xem phim/chơi game toàn màn hình.
 - **Theme có chuyển động nhẹ**: Cực quang, Hoàng hôn, Đại dương, Neon, Thiên hà, Phố pixel, Thế giới khối, Anime, Mèo…
 - **Ảnh của bạn** – nhập ảnh bất kỳ, rồi bấm vào mắt nhân vật để đảo luôn căn vào đó (kể cả khi thu gọn).
+- **Font chữ tùy chọn** – chọn bất kỳ font nào có trong Windows hoặc thêm từ file TTF/OTF, đảo đổi ngay.
 - Chỉnh kích thước, màu nhấn, độ đậm nền, độ tối, đồng hồ 12/24 giờ, khởi động cùng Windows…
 
 ## Cài đặt (cách nhanh nhất)
@@ -69,7 +70,8 @@ Không tải bằng git? Bấm **Code → Download ZIP**, giải nén, rồi là
 | Nút ⚙ (góc dưới phải khi mở rộng), hoặc chuột phải icon ở khay hệ thống | Mở **Tùy chỉnh** |
 | Nút ⏻ (góc dưới trái khi mở rộng, bấm 2 lần) | Tắt app |
 
-Trong **Tùy chỉnh** bạn đổi theme, kích thước, màu, độ tối, bật **Khởi động cùng Windows**…
+Trong **Tùy chỉnh** bạn đổi theme, font chữ, kích thước, màu, độ tối, bật **Khởi động cùng Windows**…
+Đổi font: **Giao diện → Font chữ → Đổi font**, rồi bấm một font trong danh sách, hoặc **Thêm từ file…** (nên chọn cả bản thường lẫn bản đậm).
 Với theme **Ảnh của bạn**: chọn ảnh, rồi bấm vào giữa hai mắt nhân vật; nút **Vị trí mắt** để chỉnh lại sau.
 
 ## Gỡ cài đặt
@@ -95,4 +97,4 @@ Shortcut dùng `conhost --headless` nên không hiện cửa sổ đen.
 | `build.bat` | Chỉ để kiểm tra lỗi biên dịch bằng `csc.exe` (file `.exe` tạo ra có thể bị Smart App Control chặn) |
 | `fonts/`, `themes/` | Font và ảnh theme tùy chọn (không có trong repo) |
 
-Cài đặt của app lưu ở registry `HKCU\Software\DynamicIslandLaptop`; ảnh bạn nhập được chép vào `%APPDATA%\DynamicIslandLaptop`.
+Cài đặt của app lưu ở registry `HKCU\Software\DynamicIslandLaptop`; ảnh và font bạn nhập được chép vào `%APPDATA%\DynamicIslandLaptop`.
